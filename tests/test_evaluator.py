@@ -1,8 +1,11 @@
 import dataclasses
+import math
 
 import pytest
 
 from passsword.evaluate import (
+    MIN_ENTROPY_MEDIUM,
+    MIN_ENTROPY_STRONG,
     MIN_LENGTH_MEDIUM,
     MIN_LENGTH_STRONG,
     Assessment,
@@ -10,8 +13,9 @@ from passsword.evaluate import (
 )
 from passsword.levels import Level
 
-# Words the evaluator must use when it mentions a missing kind of character.
+# Words the evaluator must use in its reasons (see the step-by-step guide).
 MISSING_KIND_WORDS = ("uppercase", "number", "symbol")
+BITS_WORD = "bits"
 
 
 @pytest.fixture
@@ -22,13 +26,23 @@ def evaluator():
 def make_password(length):
     """Password with exactly `length` characters, mixing letters and digits.
 
-    For length 1 it is just "a" (one kind). That's fine: variety can only
-    lower a level, never raise it, so length 1 is WEAK either way.
+    For length 1 it is just "a" (one kind). That's fine: it is WEAK anyway.
     """
     return ("a1" * length)[:length]
 
 
-# --- level by length ------------------------------------------------------
+def reasons_text(assessment):
+    return " ".join(assessment.reasons)
+
+
+# --- thresholds -------------------------------------------------------------
+
+
+def test_entropy_thresholds_are_ordered():
+    assert 0 < MIN_ENTROPY_MEDIUM < MIN_ENTROPY_STRONG
+
+
+# --- level by length (still holds with layer 3) ----------------------------
 
 
 @pytest.mark.parametrize(
@@ -47,48 +61,89 @@ def test_level_by_length(evaluator, length, expected):
     assert assessment.level == expected
 
 
-# --- level by variety (layer 2) -------------------------------------------
+# --- level by content: entropy + length floor (layer 3) --------------------
 
 
 @pytest.mark.parametrize(
     ("password", "expected"),
     [
-        ("abc", Level.WEAK),  # too short
-        ("Ab1!", Level.WEAK),  # 4 kinds, but variety never promotes
-        ("abcdefgh", Level.MEDIUM),  # length MEDIUM, 1 kind
-        ("abcdefghijkl", Level.MEDIUM),  # length STRONG, capped: 1 kind
-        ("ABCDEFGHIJKL", Level.MEDIUM),  # same, uppercase only
-        ("123456789012", Level.MEDIUM),  # same, digits only
-        ("!!!!!!!!!!!!", Level.MEDIUM),  # same, symbols only
+        ("abc", Level.WEAK),  # ~14 bits
+        ("Ab1!", Level.WEAK),  # 4 kinds, but only 4 characters
+        ("abcdefgh", Level.WEAK),  # 8 lowercase: ~37.6 bits, below 40
+        ("123456789012", Level.WEAK),  # 12 digits: ~39.9 bits, below 40
+        ("abcdefghijkl", Level.MEDIUM),  # 12 lowercase: ~56.4 bits
+        ("ABCDEFGHIJKL", Level.MEDIUM),  # 12 uppercase: ~56.4 bits
         ("açaíaçaíaçaí", Level.MEDIUM),  # accented letters count as lowercase
-        ("abcdefghijk1", Level.STRONG),  # 12 chars, 2 kinds
+        ("abcdefghijk1", Level.STRONG),  # 12 chars, 2 kinds: ~62 bits
         ("abcdefghijk ", Level.STRONG),  # a space counts as a symbol
+        ("qzxwvbnmplkjhgfdsatrewyuiopoiu", Level.STRONG),  # 30 lowercase
+        ("Zq7$kP!", Level.WEAK),  # high entropy, but 7 chars (length floor)
+        ("Zq7$kP!m2#X", Level.MEDIUM),  # 11 chars: length floor caps at MEDIUM
+        ("Zq7$kP!m2#Xw", Level.STRONG),  # 12 chars, 4 kinds
     ],
 )
-def test_level_by_variety(evaluator, password, expected):
+def test_level_by_content(evaluator, password, expected):
     assessment = evaluator.evaluate(password)
     assert assessment.level == expected
 
 
 @pytest.mark.parametrize("length", [1, 3, MIN_LENGTH_MEDIUM, MIN_LENGTH_STRONG, 30])
-def test_variety_never_raises_the_level(evaluator, length):
+def test_more_kinds_never_lower_the_level(evaluator, length):
     one_kind = evaluator.evaluate("a" * length)
     two_kinds = evaluator.evaluate(make_password(length))
     assert one_kind.level <= two_kinds.level
 
 
-# --- reasons --------------------------------------------------------------
+# --- entropy value ----------------------------------------------------------
 
 
-def test_reason_mentions_a_missing_kind_when_variety_limits_the_level(evaluator):
-    assessment = evaluator.evaluate("abcdefghijkl")
-    text = " ".join(assessment.reasons)
+@pytest.mark.parametrize(
+    ("password", "expected_bits"),
+    [
+        ("abcdefghij", 10 * math.log2(26)),  # lowercase only
+        ("123456", 6 * math.log2(10)),  # digits only
+        ("Ab1", 3 * math.log2(26 + 26 + 10)),  # upper + lower + digits
+        ("a1", 2 * math.log2(26 + 10)),  # lower + digits
+        ("çãé", 3 * math.log2(26)),  # accented letters are lowercase
+    ],
+)
+def test_entropy_value(evaluator, password, expected_bits):
+    assessment = evaluator.evaluate(password)
+    assert assessment.entropy == pytest.approx(expected_bits)
+
+
+def test_entropy_is_a_positive_float(evaluator):
+    entropy = evaluator.evaluate("abcdefgh").entropy
+    assert isinstance(entropy, float)
+    assert entropy > 0
+
+
+@pytest.mark.parametrize("length", [1, 2, 5, 11, 29])
+def test_entropy_grows_with_length(evaluator, length):
+    shorter = evaluator.evaluate(make_password(length))
+    longer = evaluator.evaluate(make_password(length + 1))
+    assert longer.entropy > shorter.entropy
+
+
+# --- reasons ---------------------------------------------------------------
+
+
+def test_reasons_mention_bits_and_missing_kinds_when_entropy_is_not_strong(
+    evaluator,
+):
+    text = reasons_text(evaluator.evaluate("abcdefghijkl"))
+    assert BITS_WORD in text
     assert any(word in text for word in MISSING_KIND_WORDS)
 
 
-def test_no_variety_reason_when_nothing_limits_the_level(evaluator):
-    assessment = evaluator.evaluate("abcdefghijk1")
-    text = " ".join(assessment.reasons)
+@pytest.mark.parametrize(
+    "password",
+    ["abcdefghijk1", "qzxwvbnmplkjhgfdsatrewyuiopoiu"],
+)
+def test_strong_passwords_have_no_bits_or_missing_kind_reasons(evaluator, password):
+    text = reasons_text(evaluator.evaluate(password))
+    assert text  # there is always at least the "strong" sentence
+    assert BITS_WORD not in text
     assert not any(word in text for word in MISSING_KIND_WORDS)
 
 
@@ -102,12 +157,12 @@ def test_reasons_is_a_non_empty_tuple(evaluator, length):
 
 @pytest.mark.parametrize("length", [3, MIN_LENGTH_MEDIUM + 1])
 def test_weak_and_medium_reasons_mention_the_length(evaluator, length):
-    # Assumes the message includes the password length (it does today).
+    # Assumes the length reason includes the password length (it does today).
     assessment = evaluator.evaluate(make_password(length))
-    assert str(length) in " ".join(assessment.reasons)
+    assert str(length) in reasons_text(assessment)
 
 
-# --- result shape ---------------------------------------------------------
+# --- result shape -----------------------------------------------------------
 
 
 def test_returns_an_assessment(evaluator):
@@ -120,7 +175,7 @@ def test_assessment_is_immutable(evaluator):
         assessment.level = Level.STRONG
 
 
-# --- errors ---------------------------------------------------------------
+# --- errors -----------------------------------------------------------------
 
 
 def test_empty_password_raises(evaluator):
@@ -128,7 +183,7 @@ def test_empty_password_raises(evaluator):
         evaluator.evaluate("")
 
 
-# --- levels and evaluator behavior ----------------------------------------
+# --- levels and evaluator behavior -----------------------------------------
 
 
 def test_levels_are_ordered():
