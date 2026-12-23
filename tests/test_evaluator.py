@@ -3,6 +3,7 @@ import math
 
 import pytest
 
+from passsword.common_passwords import COMMON_PASSWORDS
 from passsword.evaluate import (
     MIN_ENTROPY_MEDIUM,
     MIN_ENTROPY_STRONG,
@@ -13,9 +14,10 @@ from passsword.evaluate import (
 )
 from passsword.levels import Level
 
-# Words the evaluator must use in its reasons (see the step-by-step guide).
+# Words the evaluator must use in its reasons (see the step-by-step guides).
 MISSING_KIND_WORDS = ("uppercase", "number", "symbol")
 BITS_WORD = "bits"
+COMMON_WORD = "common"
 
 
 @pytest.fixture
@@ -42,7 +44,7 @@ def test_entropy_thresholds_are_ordered():
     assert 0 < MIN_ENTROPY_MEDIUM < MIN_ENTROPY_STRONG
 
 
-# --- level by length (still holds with layer 3) ----------------------------
+# --- level by length (still holds with layers 3 and 4) ---------------------
 
 
 @pytest.mark.parametrize(
@@ -92,6 +94,49 @@ def test_more_kinds_never_lower_the_level(evaluator, length):
     one_kind = evaluator.evaluate("a" * length)
     two_kinds = evaluator.evaluate(make_password(length))
     assert one_kind.level <= two_kinds.level
+
+
+# --- common passwords (layer 4) --------------------------------------------
+
+
+def test_common_passwords_list():
+    assert isinstance(COMMON_PASSWORDS, frozenset)
+    assert len(COMMON_PASSWORDS) >= 30
+    assert all(entry == entry.lower() for entry in COMMON_PASSWORDS)
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "password",  # exact entry
+        "PASSWORD",  # case does not matter
+        "Password123!",  # common word + trailing digits/symbols (~78 bits!)
+        "1qaz2wsx3edc",  # long exact entry (~62 bits by entropy alone)
+        "Dragon2024!!",  # common word + trailing digits/symbols
+        "Senha123@@@@",  # same idea, in Portuguese
+    ],
+)
+def test_common_passwords_are_always_weak(evaluator, password):
+    assert evaluator.evaluate(password).level == Level.WEAK
+
+
+@pytest.mark.parametrize("password", ["password", "Password123!", "1qaz2wsx3edc"])
+def test_common_password_reason_mentions_common(evaluator, password):
+    assert COMMON_WORD in reasons_text(evaluator.evaluate(password))
+
+
+def test_containing_a_common_word_is_not_enough(evaluator):
+    # Only the whole password (or the part before trailing digits/symbols)
+    # is compared, never a piece in the middle or at the start.
+    assert evaluator.evaluate("mypassword12345").level == Level.STRONG
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["Zq7$kP!m2#Xw", "a1a1a1a1a1a1", "mypassword12345", "abcdefghijkl"],
+)
+def test_uncommon_passwords_are_not_flagged(evaluator, password):
+    assert COMMON_WORD not in reasons_text(evaluator.evaluate(password))
 
 
 # --- entropy value ----------------------------------------------------------
