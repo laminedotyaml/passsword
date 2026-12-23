@@ -18,6 +18,12 @@ from passsword.levels import Level
 MISSING_KIND_WORDS = ("uppercase", "number", "symbol")
 BITS_WORD = "bits"
 COMMON_WORD = "common"
+PREDICTABLE_WORD = "predictable"
+
+# Random-looking passwords: no repeated characters, no neighbours in a row
+# (like "ab" or "21"), so the evaluator sees nothing predictable in them.
+RANDOM_12 = "k3m9x2p7w4q8"  # letters + digits, 12 characters
+RANDOM_8 = "k3m9x2p7"  # same style, 8 characters
 
 
 @pytest.fixture
@@ -28,7 +34,8 @@ def evaluator():
 def make_password(length):
     """Password with exactly `length` characters, mixing letters and digits.
 
-    For length 1 it is just "a" (one kind). That's fine: it is WEAK anyway.
+    "a1a1..." has no repetitions and no sequences. For length 1 it is just
+    "a" (one kind). That's fine: it is WEAK anyway.
     """
     return ("a1" * length)[:length]
 
@@ -44,7 +51,7 @@ def test_entropy_thresholds_are_ordered():
     assert 0 < MIN_ENTROPY_MEDIUM < MIN_ENTROPY_STRONG
 
 
-# --- level by length (still holds with layers 3 and 4) ---------------------
+# --- level by length (still holds with every layer) ------------------------
 
 
 @pytest.mark.parametrize(
@@ -63,21 +70,19 @@ def test_level_by_length(evaluator, length, expected):
     assert assessment.level == expected
 
 
-# --- level by content: entropy + length floor (layer 3) --------------------
+# --- level by content: entropy + length floor ------------------------------
 
 
 @pytest.mark.parametrize(
     ("password", "expected"),
     [
-        ("abc", Level.WEAK),  # ~14 bits
-        ("Ab1!", Level.WEAK),  # 4 kinds, but only 4 characters
-        ("abcdefgh", Level.WEAK),  # 8 lowercase: ~37.6 bits, below 40
-        ("123456789012", Level.WEAK),  # 12 digits: ~39.9 bits, below 40
-        ("abcdefghijkl", Level.MEDIUM),  # 12 lowercase: ~56.4 bits
-        ("ABCDEFGHIJKL", Level.MEDIUM),  # 12 uppercase: ~56.4 bits
+        ("abc", Level.WEAK),  # short (and a sequence)
+        ("Kq7!", Level.WEAK),  # 4 kinds, but only 4 characters
+        ("k3m9x2p7", Level.MEDIUM),  # 8 chars, 2 kinds: ~41 bits
+        ("123456789012", Level.WEAK),  # a sequence
         ("açaíaçaíaçaí", Level.MEDIUM),  # accented letters count as lowercase
-        ("abcdefghijk1", Level.STRONG),  # 12 chars, 2 kinds: ~62 bits
-        ("abcdefghijk ", Level.STRONG),  # a space counts as a symbol
+        (RANDOM_12, Level.STRONG),  # 12 chars, 2 kinds: ~62 bits
+        ("kqmxpwzbvnj ", Level.STRONG),  # a space counts as a symbol
         ("qzxwvbnmplkjhgfdsatrewyuiopoiu", Level.STRONG),  # 30 lowercase
         ("Zq7$kP!", Level.WEAK),  # high entropy, but 7 chars (length floor)
         ("Zq7$kP!m2#X", Level.MEDIUM),  # 11 chars: length floor caps at MEDIUM
@@ -128,15 +133,61 @@ def test_common_password_reason_mentions_common(evaluator, password):
 def test_containing_a_common_word_is_not_enough(evaluator):
     # Only the whole password (or the part before trailing digits/symbols)
     # is compared, never a piece in the middle or at the start.
-    assert evaluator.evaluate("mypassword12345").level == Level.STRONG
+    assert evaluator.evaluate("mypassword7391").level == Level.STRONG
 
 
 @pytest.mark.parametrize(
     "password",
-    ["Zq7$kP!m2#Xw", "a1a1a1a1a1a1", "mypassword12345", "abcdefghijkl"],
+    [RANDOM_12, "a1a1a1a1a1a1", "mypassword7391", "aaaaaaaaaaaa"],
 )
 def test_uncommon_passwords_are_not_flagged(evaluator, password):
     assert COMMON_WORD not in reasons_text(evaluator.evaluate(password))
+
+
+# --- predictable characters (layer 5) --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "aaaaaaaaaaaa",  # 12 repeated letters
+        "!!!!!!!!!!!!",  # 12 repeated symbols (~60 bits before layer 5)
+        "abcdefghijkl",  # ascending sequence
+        "ABCDEFGHIJKL",  # ascending sequence, uppercase
+        "zyxwvutsrqpo",  # descending sequence
+        "aAaAaAaAaAaA",  # case does not hide a repetition
+        "abcdefghijk1",  # sequence plus one different character
+    ],
+)
+def test_repetitions_and_sequences_are_weak(evaluator, password):
+    assert evaluator.evaluate(password).level == Level.WEAK
+
+
+def test_a_few_predictable_characters_do_not_ruin_a_long_password(evaluator):
+    assessment = evaluator.evaluate("aaaaaaK3m9x2p7w4q8z1v5")
+    assert assessment.level == Level.STRONG
+
+
+def test_repeating_the_last_character_adds_no_entropy(evaluator):
+    base = evaluator.evaluate("kqmxpw")
+    longer = evaluator.evaluate("kqmxpwwwww")
+    assert longer.entropy == pytest.approx(base.entropy)
+
+
+def test_continuing_a_sequence_adds_no_entropy(evaluator):
+    base = evaluator.evaluate("kq")
+    longer = evaluator.evaluate("kqrst")  # q -> r -> s -> t
+    assert longer.entropy == pytest.approx(base.entropy)
+
+
+@pytest.mark.parametrize("password", ["aaaaaaaaaaaa", "abcdefghijkl", "!!!!!!!!!!!!"])
+def test_predictable_reason_is_mentioned(evaluator, password):
+    assert PREDICTABLE_WORD in reasons_text(evaluator.evaluate(password))
+
+
+@pytest.mark.parametrize("password", [RANDOM_8, RANDOM_12, "Zq7$kP!"])
+def test_no_predictable_reason_without_patterns(evaluator, password):
+    assert PREDICTABLE_WORD not in reasons_text(evaluator.evaluate(password))
 
 
 # --- entropy value ----------------------------------------------------------
@@ -145,9 +196,9 @@ def test_uncommon_passwords_are_not_flagged(evaluator, password):
 @pytest.mark.parametrize(
     ("password", "expected_bits"),
     [
-        ("abcdefghij", 10 * math.log2(26)),  # lowercase only
-        ("123456", 6 * math.log2(10)),  # digits only
-        ("Ab1", 3 * math.log2(26 + 26 + 10)),  # upper + lower + digits
+        ("kqmxpwzbvn", 10 * math.log2(26)),  # lowercase only
+        ("135792", 6 * math.log2(10)),  # digits only
+        ("Kq7", 3 * math.log2(26 + 26 + 10)),  # upper + lower + digits
         ("a1", 2 * math.log2(26 + 10)),  # lower + digits
         ("çãé", 3 * math.log2(26)),  # accented letters are lowercase
     ],
@@ -176,14 +227,14 @@ def test_entropy_grows_with_length(evaluator, length):
 def test_reasons_mention_bits_and_missing_kinds_when_entropy_is_not_strong(
     evaluator,
 ):
-    text = reasons_text(evaluator.evaluate("abcdefghijkl"))
+    text = reasons_text(evaluator.evaluate(RANDOM_8))
     assert BITS_WORD in text
     assert any(word in text for word in MISSING_KIND_WORDS)
 
 
 @pytest.mark.parametrize(
     "password",
-    ["abcdefghijk1", "qzxwvbnmplkjhgfdsatrewyuiopoiu"],
+    [RANDOM_12, "qzxwvbnmplkjhgfdsatrewyuiopoiu"],
 )
 def test_strong_passwords_have_no_bits_or_missing_kind_reasons(evaluator, password):
     text = reasons_text(evaluator.evaluate(password))
