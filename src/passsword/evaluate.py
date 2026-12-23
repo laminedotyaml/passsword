@@ -34,7 +34,8 @@ class PasswordEvaluator:
         length = len(password)
         length_level = self._level_by_length(length)
         kinds = self._kinds_present(password)
-        entropy = self._entropy(length, kinds)
+        predictable = self._predictable_count(password)
+        entropy = self._entropy(length - predictable, kinds)
         entropy_level = self._level_by_entropy(entropy)
         common = self._is_common(password)
         common_level = Level.WEAK if common else Level.STRONG
@@ -63,6 +64,8 @@ class PasswordEvaluator:
             )
             if missing:
                 reasons.append(f"consider adding: {missing_text}")
+            if predictable > 0:
+                reasons.append(f"{predictable} of {length} characters are predictable")
 
         if not reasons:
             reasons.append("The password is strong")
@@ -117,3 +120,12 @@ class PasswordEvaluator:
         base = password_lower.rstrip(TRAILING_CHARS)
 
         return base in COMMON_PASSWORDS or password_lower in COMMON_PASSWORDS
+
+    def _predictable_count(self, password: str) -> int:
+        count = 0
+
+        for i in range(1, len(password)):
+            if password[i - 1].lower() == password[i].lower() or (password[i - 1].isalnum() and password[i].isalnum()) and abs(ord(password[i - 1].lower()) - ord(password[i].lower())) == 1:
+               count += 1
+
+        return count
