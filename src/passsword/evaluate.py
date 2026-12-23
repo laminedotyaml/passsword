@@ -1,6 +1,8 @@
 import math
+import string
 from dataclasses import dataclass
 
+from passsword.common_passwords import COMMON_PASSWORDS
 from passsword.levels import Level
 
 MIN_LENGTH_MEDIUM = 8
@@ -10,8 +12,10 @@ MIN_ENTROPY_MEDIUM = 40
 MIN_ENTROPY_STRONG = 60
 # below 40 is weak, from 60 onwards, it is strong
 POOL_SIZES = {"uppercase": 26, "lowercase": 26, "number": 10, "symbol": 33}
-# 33 is the total of the punctuation ASCII(32) more the space
+# 33 is the total of the punctuation ASCII(32) plus the space
 # accented letters are treated as lowercase and are an approximation
+
+TRAILING_CHARS = string.digits + string.punctuation
 
 
 @dataclass(frozen=True)
@@ -32,15 +36,20 @@ class PasswordEvaluator:
         kinds = self._kinds_present(password)
         entropy = self._entropy(length, kinds)
         entropy_level = self._level_by_entropy(entropy)
-        level = min(length_level, entropy_level)
+        common = self._is_common(password)
+        common_level = Level.WEAK if common else Level.STRONG
+        level = min(common_level, length_level, entropy_level)
+
+        if common:
+            reasons.append("This is a very common password, easy to guess")
 
         if length_level == Level.WEAK:
             reasons.append(
-                f"Length is {length} characters and the minimum recommended length is {MIN_LENGTH_MEDIUM} characters"
+                f"Length is {length}; {MIN_LENGTH_MEDIUM} is the recommended length for the medium password"
             )
         elif length_level == Level.MEDIUM:
             reasons.append(
-                f"Lenght {length} characters and the recommended is {MIN_LENGTH_STRONG} characters for a strong password"
+                f"Length {length}; {MIN_LENGTH_STRONG} or more is recommended for a strong password"
             )
 
         if entropy_level < Level.STRONG:
@@ -102,3 +111,9 @@ class PasswordEvaluator:
             return Level.MEDIUM
         else:
             return Level.STRONG
+
+    def _is_common(self, password: str) -> bool:
+        password_lower = password.lower()
+        base = password_lower.rstrip(TRAILING_CHARS)
+
+        return base in COMMON_PASSWORDS or password_lower in COMMON_PASSWORDS
