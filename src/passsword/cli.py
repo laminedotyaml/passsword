@@ -68,6 +68,7 @@ def main():
         assessment = evaluator.evaluate(password)
 
         print(assessment.level.name)
+        print(f"Entropy: {assessment.entropy:.1f} bits (estimated)")
 
         for reason in assessment.reasons:
             print(reason)

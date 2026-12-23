@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 
 from passsword.levels import Level
@@ -5,7 +6,12 @@ from passsword.levels import Level
 MIN_LENGTH_MEDIUM = 8
 MIN_LENGTH_STRONG = 12
 ALL_KINDS = ("uppercase", "lowercase", "number", "symbol")
-MIN_KINDS_FOR_STRONG = 2
+MIN_ENTROPY_MEDIUM = 40
+MIN_ENTROPY_STRONG = 60
+# below 40 is weak, from 60 onwards, it is strong
+POOL_SIZES = {"uppercase": 26, "lowercase": 26, "number": 10, "symbol": 33}
+# 33 is the total of the punctuation ASCII(32) more the space
+# accented letters are treated as lowercase and are an approximation
 
 
 @dataclass(frozen=True)
@@ -24,34 +30,37 @@ class PasswordEvaluator:
         length = len(password)
         length_level = self._level_by_length(length)
         kinds = self._kinds_present(password)
-        variety_level = self._level_by_variety(len(kinds))
-        level = min(length_level, variety_level)
+        entropy = self._entropy(length, kinds)
+        entropy_level = self._level_by_entropy(entropy)
+        level = min(length_level, entropy_level)
 
         if length_level == Level.WEAK:
             reasons.append(
-                f"The password is weak, having {length} characters and the minimum recommended length is {MIN_LENGTH_MEDIUM} characters"
+                f"Length is {length} characters and the minimum recommended length is {MIN_LENGTH_MEDIUM} characters"
             )
         elif length_level == Level.MEDIUM:
             reasons.append(
-                f"The password is medium, having {length} characters and the recommended is {MIN_LENGTH_STRONG} characters for a strong password"
+                f"Lenght {length} characters and the recommended is {MIN_LENGTH_STRONG} characters for a strong password"
             )
 
-        if variety_level < Level.STRONG:
+        if entropy_level < Level.STRONG:
             missing = []
             for kind in ALL_KINDS:
                 if kind not in kinds:
                     missing.append(kind)
             missing_text = ", ".join(missing)
             reasons.append(
-                f"Uses only {len(kinds)} kind of character, consider adding: {missing_text}"
+                f"Estimated entropy: {entropy:.1f} bits and recommended minimum {MIN_ENTROPY_STRONG} bits"
             )
+            if missing:
+                reasons.append(f"consider adding: {missing_text}")
 
         if not reasons:
             reasons.append("The password is strong")
 
         return Assessment(
             level=level,
-            entropy=0.0,  # TODO: calculated in layer 3
+            entropy=entropy,
             reasons=tuple(reasons),
         )
 
@@ -78,8 +87,18 @@ class PasswordEvaluator:
 
         return kind_set
 
-    def _level_by_variety(self, kinds_count: int) -> Level:
-        if kinds_count < MIN_KINDS_FOR_STRONG:
+    def _entropy(self, length: int, kinds: set[str]) -> float:
+        universe = 0
+
+        for kind in kinds:
+            universe += POOL_SIZES[kind]
+
+        return length * math.log2(universe)
+
+    def _level_by_entropy(self, entropy: float) -> Level:
+        if entropy < MIN_ENTROPY_MEDIUM:
+            return Level.WEAK
+        elif entropy < MIN_ENTROPY_STRONG:
             return Level.MEDIUM
         else:
             return Level.STRONG
