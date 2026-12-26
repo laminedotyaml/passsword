@@ -4,6 +4,7 @@ import sys
 
 from passsword.evaluate import PasswordEvaluator
 from passsword.generate import generate_password
+from passsword.leaked import BreachCheckError, PwnedPasswordsChecker
 
 
 def main():
@@ -46,7 +47,9 @@ def main():
     check_parser = subparsers.add_parser("check", help="Check password")
 
     leaked = subparsers.add_parser(
-        "leaked", help="If your password is leaked on internet"
+        "leaked",
+        help="Check if a password appeared in known data breaches (needs internet)",
+        epilog="Only 5 characters of the hash leave the machine",
     )
 
     def handle_gp(args):
@@ -74,7 +77,18 @@ def main():
             print(reason)
 
     def handle_leaked(args):
-        print("not implemented yet", file=sys.stderr)
+        password = getpass.getpass("Password: ")
+        leak = PwnedPasswordsChecker()
+        result = leak.check(password)
+
+        if result.leaked:
+            print(
+                f"This password was appeared {result.count:,} times in known data breaches. do not use it."
+            )
+            sys.exit(2)
+        print(
+            "This password was not found in known data breaches. That does not prove it is safe."
+        )
 
     generate.set_defaults(func=handle_gp)
 
@@ -86,6 +100,6 @@ def main():
 
     try:
         args.func(args)
-    except ValueError as e:
+    except (ValueError, BreachCheckError) as e:
         print(f"[ERROR]: {e}", file=sys.stderr)
         sys.exit(1)

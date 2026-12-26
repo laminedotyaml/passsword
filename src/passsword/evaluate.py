@@ -125,7 +125,11 @@ class PasswordEvaluator:
         count = 0
 
         for i in range(1, len(password)):
-            if password[i - 1].lower() == password[i].lower() or (password[i - 1].isalnum() and password[i].isalnum()) and abs(ord(password[i - 1].lower()) - ord(password[i].lower())) == 1:
-               count += 1
+            if (
+                password[i - 1].lower() == password[i].lower()
+                or (password[i - 1].isalnum() and password[i].isalnum())
+                and abs(ord(password[i - 1].lower()) - ord(password[i].lower())) == 1
+            ):
+                count += 1
 
         return count
