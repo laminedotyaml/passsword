@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "passsword"
-version = "0.1.0"
-description = "A password tool"
+version = "1.0.0"
+description = "Generate, evaluate and leak-check passwords from command line"
+keywords = ["password", "cli", "security"]
 readme = "README.md"
 requires-python = ">=3.11"
 classifiers = [
-    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
     "License :: OSI Approved :: MIT License",
 ]
 dependencies = [
