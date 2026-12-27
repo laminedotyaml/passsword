@@ -102,4 +102,4 @@ def test_size_smaller_than_number_of_filters_raises():
 
 def test_passwords_are_different_each_time():
     passwords = {generate_password() for _ in range(50)}
-    assert len(passwords) == 40
+    assert len(passwords) == 50
